@@ -504,6 +504,10 @@ Possíveis melhorias futuras:
 
 ## Segurança
 
+O webhook processa dados financeiros e onboarding apenas em conversas privadas.
+Consulte [integridade financeira](docs/financial-integrity.md) para ver a política
+de valores, o tratamento de resultados incertos e as limitações da versão pública.
+
 O webhook aceita JSON com até 256 KiB e texto de até 4.096 pontos de código Unicode.
 Se o runtime já tiver interpretado o corpo, o limite de bytes mede a sua representação
 reserializada e protege o processamento posterior. O limite de entrada da infraestrutura
