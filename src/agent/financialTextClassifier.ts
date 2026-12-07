@@ -1,4 +1,5 @@
 import { GeminiService } from "../services/gemini.service";
+import { parseMoneyToken } from "../finance/money";
 import { hasValidTextLength, MAX_GEMINI_RESPONSE_BYTES } from "../security/limits";
 import { financialTextClassificationSchema, type FinancialTextClassification } from "./schemas";
 
@@ -84,6 +85,8 @@ function extractJson(rawText: string): string | null {
   return trimmed.slice(firstBrace, lastBrace + 1);
 }
 
+class InvalidMoneyError extends Error {}
+
 function parseClassification(rawText: string): FinancialTextClassification | null {
   if (!rawText.trim()) {
     logClassifierFailure("gemini-empty-response");
@@ -102,8 +105,16 @@ function parseClassification(rawText: string): FinancialTextClassification | nul
   let parsed: unknown;
 
   try {
-    parsed = JSON.parse(jsonText) as unknown;
-  } catch {
+    parsed = JSON.parse(jsonText, (key, value: unknown, context?: { source?: string }) => {
+      if (key === "amount" && value !== null &&
+          (typeof value !== "number" || !context?.source || !/^\d+(?:\.\d{1,2})?$/.test(context.source) ||
+            parseMoneyToken(context.source) === null)) {
+        throw new InvalidMoneyError();
+      }
+      return value;
+    }) as unknown;
+  } catch (error) {
+    if (error instanceof InvalidMoneyError) throw error;
     logClassifierFailure("json-parse");
 
     return null;
@@ -123,20 +134,6 @@ function normalizeText(text: string): string {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "");
-}
-
-function parseAmount(value: string): number {
-  const cleaned = value.trim();
-
-  if (/^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(cleaned)) {
-    return Number(cleaned.replace(/\./g, "").replace(",", "."));
-  }
-
-  if (cleaned.includes(",")) {
-    return Number(cleaned.replace(/\./g, "").replace(",", "."));
-  }
-
-  return Number(cleaned);
 }
 
 function inferFallbackCategory(normalizedMessage: string): string {
@@ -180,15 +177,16 @@ function inferFallbackNecessityLevel(normalizedMessage: string): FinancialTextCl
 }
 
 function buildFallbackClassification(message: string): FinancialTextClassification | null {
-  const amountMatch = message.match(/(?:r\$\s*)?((?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?|\d+\.\d{1,2})/i);
+  const candidates = [...message.matchAll(/(?<![\p{L}\p{N}])([+\-−(]?\s*(?:r\$\s*)?[+\-−(]?\s*\d[\d.,]*(?:e[+-]?\d+)?\)?)(?![\p{L}\p{N}])/giu)];
+  const amountMatch = candidates.length === 1 ? candidates[0] : undefined;
 
   if (!amountMatch?.[1]) {
     return null;
   }
 
-  const amount = parseAmount(amountMatch[1]);
+  const amount = parseMoneyToken(amountMatch[1].trim().replace(/^r\$\s*/i, ""));
 
-  if (!Number.isFinite(amount) || amount <= 0) {
+  if (amount === null) {
     return null;
   }
 
@@ -291,9 +289,12 @@ export class FinancialTextClassifier {
       }
 
       return { status: "valid", classification };
-    } catch {
+    } catch (error) {
       logClassifierFailure("classifier");
 
+      if (error instanceof InvalidMoneyError) {
+        return { status: "needs_confirmation", message: "Informe um valor positivo com até duas casas decimais." };
+      }
       if (fallbackClassification) {
         return { status: "valid", classification: fallbackClassification };
       }

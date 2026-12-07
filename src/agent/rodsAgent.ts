@@ -1,4 +1,5 @@
 import { FinancialTextClassifier } from "./financialTextClassifier";
+import { formatCents, normalizeCents } from "../finance/money";
 import { OnboardingAgent } from "./onboardingAgent";
 import {
   SupabaseMovementService,
@@ -85,7 +86,7 @@ export class RodsAgent {
     }
 
     if (command === "/devseed") {
-      if (process.env.ENABLE_DEV_SEED !== "true") {
+      if (!this.canBypassOnboardingInDevelopment(userStateId)) {
         return this.toResult(
           "Comando de desenvolvimento desativado neste ambiente.",
           {
@@ -192,7 +193,9 @@ export class RodsAgent {
     if (!persistenceResult.success) {
       const error = persistenceResult.error ?? "Unknown Supabase error";
 
-      return this.toResult(this.formatPersistenceFailure(result.classification), {
+      return this.toResult(persistenceResult.uncertain
+        ? "Não consegui confirmar o resultado do registro. Confira o histórico financeiro antes de enviar outra movimentação."
+        : this.formatPersistenceFailure(result.classification), {
         intent: result.classification.intent,
         route: "financial",
         onboardingCompleted: onboardingCompleted || canUseSupabaseFinancialFlow,
@@ -202,21 +205,25 @@ export class RodsAgent {
       });
     }
 
-    const profile = this.getProfileForRoast(userStateId);
-
-    const contextualRoast = await this.contextualRoastGenerator.generate({
-      profile,
-      classification: result.classification,
-      persistenceSaved: persistenceResult.success,
-      persistenceTarget: persistenceResult.target,
-    });
+    let roast: string | undefined;
+    try {
+      const profile = this.getProfileForRoast(userStateId);
+      roast = (await this.contextualRoastGenerator.generate({
+        profile,
+        classification: result.classification,
+        persistenceSaved: true,
+        persistenceTarget: persistenceResult.target,
+      })).roast;
+    } catch {
+      console.warn("[RODS][Roast] Feedback unavailable after persistence");
+    }
 
     return this.toResult(
       this.formatFinalResponse(
         result.classification,
         persistenceResult.success,
         persistenceResult.target,
-        contextualRoast.roast,
+        roast,
       ),
       {
         intent: result.classification.intent,
@@ -262,7 +269,8 @@ export class RodsAgent {
       return false;
     }
 
-    if (process.env.NODE_ENV === "production") {
+    if (process.env.NODE_ENV !== "development" ||
+        (process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "development")) {
       return false;
     }
 
@@ -311,7 +319,8 @@ export class RodsAgent {
       classification.intent !== "UNKNOWN" &&
       classification.confidence >= 0.7 &&
       classification.needsConfirmation === false &&
-      classification.amount !== null
+      classification.amount !== null &&
+      normalizeCents(classification.amount) !== null
     );
   }
 
@@ -324,7 +333,7 @@ export class RodsAgent {
     necessityLevel: PersistableFinancialClassification["necessityLevel"];
     boxName: string | null;
     source: "telegram_agent";
-  }): Promise<{ success: boolean; target: string; error?: string }> {
+  }): Promise<{ success: boolean; target: string; error?: string; uncertain?: boolean }> {
     if (!input.telegramUserId) {
       const error = "Missing Telegram user id for movement";
 
@@ -333,16 +342,16 @@ export class RodsAgent {
       return { success: false, target: "Supabase", error };
     }
 
-    const supabaseResult = await this.supabaseMovementService.createMovement({
-      telegramUserId: input.telegramUserId,
-      intent: input.intent,
-      amount: input.amount,
-      description: input.description,
-      category: input.category,
-      necessityLevel: input.necessityLevel,
-      boxName: input.boxName,
-      source: input.source,
-    });
+    let supabaseResult;
+    try {
+      supabaseResult = await this.supabaseMovementService.createMovement({
+        ...input,
+        telegramUserId: input.telegramUserId,
+      });
+    } catch {
+      console.error("[RODS][Supabase] Persistence result unavailable");
+      return { success: false, target: "Supabase", uncertain: true };
+    }
 
     if (supabaseResult.success) {
       return { success: true, target: "Supabase" };
@@ -356,6 +365,7 @@ export class RodsAgent {
       success: false,
       target: "Supabase",
       error,
+      uncertain: supabaseResult.outcome === "unknown" || supabaseResult.outcome === "compensation_failed",
     };
   }
 
@@ -454,7 +464,7 @@ export class RodsAgent {
     classification: PersistableFinancialClassification,
     persistenceSaved: boolean,
     persistenceTarget: string,
-    roast: string,
+    roast: string | undefined,
   ): string {
     return [
       persistenceSaved
@@ -465,9 +475,7 @@ export class RodsAgent {
       `Valor: ${this.formatAmount(classification.amount)}`,
       `Categoria: ${classification.category ?? "não informada"}`,
       `Nível: ${this.formatNecessityLevel(classification.necessityLevel)}`,
-      "",
-      "RODS:",
-      roast,
+      ...(roast ? ["", "RODS:", roast] : []),
     ].join("\n");
   }
 
@@ -500,13 +508,7 @@ export class RodsAgent {
   }
 
   private formatAmount(amount: number | null): string {
-    if (amount === null) {
-      return "não informado";
-    }
-
-    return new Intl.NumberFormat("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    }).format(amount);
+    const cents = amount === null ? null : normalizeCents(amount);
+    return cents === null ? "não informado" : formatCents(cents);
   }
 }

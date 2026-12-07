@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { normalizeCents } from "../finance/money";
 import { requestTimeout } from "../security/limits";
 
 type MovementIntent =
@@ -29,6 +30,7 @@ type CreateMovementInput = {
 
 type SupabaseWriteResult = {
   success: boolean;
+  outcome?: "rejected" | "unknown" | "compensation_failed";
   movementId?: string;
   error?: string;
 };
@@ -101,8 +103,9 @@ function formatSupabaseError(error: { message?: string } | null): string {
   return error?.message ?? "Unknown Supabase error";
 }
 
-function toAmountCents(amount: number): number {
-  return Math.round(amount * 100);
+function writeOutcome(error: { code?: string } | null): "rejected" | "unknown" {
+  // An explicit data, constraint, or authorization error rejects the statement.
+  return /^(22|23|28|42)[0-9A-Z]{3}$/.test(error?.code ?? "") ? "rejected" : "unknown";
 }
 
 function toDateOnly(date: Date): string {
@@ -221,7 +224,8 @@ export class SupabaseMovementService {
 
     const occurredOn = input.occurredOn ?? toDateOnly(new Date());
     const kind = intentToKind[input.intent];
-    const amountCents = toAmountCents(input.amount);
+    const amountCents = normalizeCents(input.amount);
+    if (amountCents === null) return { success: false, error: "Invalid monetary amount" };
     const ownerUser = await this.resolveOwnerUser(input.telegramUserId);
 
     if (!ownerUser.success) {
@@ -285,6 +289,7 @@ export class SupabaseMovementService {
     if (movementError || !movement) {
       return {
         success: false,
+        outcome: writeOutcome(movementError),
         error: `Failed to insert movement in Supabase: ${formatSupabaseError(
           movementError,
         )}`,
@@ -301,25 +306,26 @@ export class SupabaseMovementService {
       });
 
       if (!boxMovementResult.success) {
-        await this.rollbackMovement(movement.id);
-        return boxMovementResult;
+        if (boxMovementResult.outcome === "unknown") return boxMovementResult;
+        const repaired = await this.rollbackMovement(movement.id, ownerUser.user.id);
+        return repaired ? boxMovementResult : { ...boxMovementResult, outcome: "compensation_failed" };
       }
 
       const boxBalanceResult = await this.incrementBoxBalance({
         box: box.box,
+        ownerUserId: ownerUser.user.id,
         amountCents,
         movementId: movement.id,
       });
 
       if (!boxBalanceResult.success) {
-        await this.rollbackBoxContribution({
+        if (boxBalanceResult.outcome === "unknown") return boxBalanceResult;
+        const repaired = await this.rollbackBoxContribution({
           movementId: movement.id,
-          box: box.box,
-          amountCents,
-          balanceWasUpdated: false,
+          ownerUserId: ownerUser.user.id,
         });
 
-        return boxBalanceResult;
+        return repaired ? boxBalanceResult : { ...boxBalanceResult, outcome: "compensation_failed" };
       }
     }
 
@@ -341,6 +347,11 @@ export class SupabaseMovementService {
       return { success: true, user: byTelegramUserId.data };
     }
 
+    if (byTelegramUserId?.error &&
+        !(byTelegramUserId.error.code === "42703" && /\btelegram_user_id\b/.test(byTelegramUserId.error.message))) {
+      return { success: false, error: "Telegram owner lookup failed" };
+    }
+
     const mappedUserKey = parseTelegramUserKeyMap(this.telegramUserKeyMap).get(
       telegramUserIdText,
     );
@@ -352,6 +363,7 @@ export class SupabaseMovementService {
         .eq("user_key", mappedUserKey)
         .maybeSingle<AppUser>();
 
+      if (byUserKey?.error) return { success: false, error: "Mapped owner lookup failed" };
       if (byUserKey?.data) {
         return { success: true, user: byUserKey.data };
       }
@@ -387,6 +399,7 @@ export class SupabaseMovementService {
         .ilike("name", normalizedCategory)
         .maybeSingle<LookupRecord>();
 
+      if (byName?.error) return { success: false, error: "Category lookup failed" };
       if (byName?.data) {
         return { success: true, category: byName.data };
       }
@@ -408,6 +421,7 @@ export class SupabaseMovementService {
         .ilike("name", fallbackName)
         .maybeSingle<LookupRecord>();
 
+      if (fallback?.error) return { success: false, error: "Fallback category lookup failed" };
       if (fallback?.data) {
         return { success: true, category: fallback.data };
       }
@@ -470,6 +484,7 @@ export class SupabaseMovementService {
       .eq("is_default", true)
       .maybeSingle<PaymentMethodRecord>();
 
+    if (byDefault?.error) return { success: false, error: "Default payment method lookup failed" };
     if (byDefault?.data) {
       return { success: true, paymentMethod: byDefault.data };
     }
@@ -481,6 +496,7 @@ export class SupabaseMovementService {
       .ilike("name", "Pix")
       .maybeSingle<PaymentMethodRecord>();
 
+    if (byPix?.error) return { success: false, error: "Pix payment method lookup failed" };
     if (byPix?.data) {
       return { success: true, paymentMethod: byPix.data };
     }
@@ -512,6 +528,7 @@ export class SupabaseMovementService {
       .ilike("name", normalizedBoxName)
       .maybeSingle<BoxRecord>();
 
+    if (byName?.error) return { success: false, error: "Box lookup failed" };
     if (byName?.data) {
       return { success: true, box: byName.data };
     }
@@ -548,6 +565,7 @@ export class SupabaseMovementService {
       return {
         success: false,
         movementId: input.movementId,
+        outcome: writeOutcome(error),
         error: `Movement was inserted, but box_movements insert failed: ${formatSupabaseError(
           error,
         )}`,
@@ -558,17 +576,22 @@ export class SupabaseMovementService {
   }
 
   private async incrementBoxBalance(input: {
+    ownerUserId: string;
     box: BoxRecord;
     amountCents: number;
     movementId: string;
   }): Promise<SupabaseWriteResult> {
     const currentAmountCents = input.box.current_amount_cents ?? 0;
     const nextAmountCents = currentAmountCents + input.amountCents;
+    if (!Number.isSafeInteger(currentAmountCents) || !Number.isSafeInteger(nextAmountCents)) {
+      return { success: false, outcome: "rejected", error: "Invalid box balance" };
+    }
 
     const { data, error } = await this.client!
       .from("boxes")
       .update({ current_amount_cents: nextAmountCents })
       .eq("id", input.box.id)
+      .eq("owner_user_id", input.ownerUserId)
       .eq("current_amount_cents", currentAmountCents)
       .select("id")
       .maybeSingle<{ id: string }>();
@@ -577,6 +600,7 @@ export class SupabaseMovementService {
       return {
         success: false,
         movementId: input.movementId,
+        outcome: error ? writeOutcome(error) : "rejected",
         error: `Movement and box movement were inserted, but boxes.current_amount_cents update failed: ${formatSupabaseError(
           error,
         )}`,
@@ -586,60 +610,35 @@ export class SupabaseMovementService {
     return { success: true, movementId: input.movementId };
   }
 
-  private async rollbackMovement(movementId: string): Promise<void> {
+  private async rollbackMovement(movementId: string, ownerUserId: string): Promise<boolean> {
     const { error } = await this.client!
       .from("movements")
       .delete()
-      .eq("id", movementId);
+      .eq("id", movementId)
+      .eq("owner_user_id", ownerUserId);
 
     if (error) {
       console.error("[RODS][Supabase] Failed to rollback movement");
     }
+    return !error;
   }
 
   private async rollbackBoxContribution(input: {
+    ownerUserId: string;
     movementId: string;
-    box?: BoxRecord;
-    amountCents?: number;
-    balanceWasUpdated?: boolean;
-  }): Promise<void> {
-    if (input.balanceWasUpdated && input.box && input.amountCents) {
-      await this.rollbackBoxBalance(input.box, input.amountCents);
-    }
-
+  }): Promise<boolean> {
     const { error: boxMovementError } = await this.client!
       .from("box_movements")
       .delete()
-      .eq("movement_id", input.movementId);
+      .eq("movement_id", input.movementId)
+      .eq("owner_user_id", input.ownerUserId);
 
     if (boxMovementError) {
       console.error("[RODS][Supabase] Failed to rollback box movement");
     }
 
-    await this.rollbackMovement(input.movementId);
-  }
-
-  private async rollbackBoxBalance(
-    box: BoxRecord,
-    amountCents: number,
-  ): Promise<void> {
-    const previousAmountCents = box.current_amount_cents;
-
-    if (typeof previousAmountCents !== "number") {
-      console.error("[RODS][Supabase] Rollback skipped: previous box balance unavailable");
-
-      return;
-    }
-
-    const { error } = await this.client!
-      .from("boxes")
-      .update({ current_amount_cents: previousAmountCents })
-      .eq("id", box.id)
-      .eq("current_amount_cents", previousAmountCents + amountCents);
-
-    if (error) {
-      console.error("[RODS][Supabase] Failed to rollback box balance");
-    }
+    const movementRepaired = await this.rollbackMovement(input.movementId, input.ownerUserId);
+    return !boxMovementError && movementRepaired;
   }
 }
 
