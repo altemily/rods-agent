@@ -1,3 +1,4 @@
+import { hasValidTextLength } from "../security/limits";
 import type {
   CompletedOnboardingProfile,
   Onboarding,
@@ -317,6 +318,7 @@ export class OnboardingAgent {
   }
 
   handleMessage(chatId: ChatId, text: string): string {
+    if (!hasValidTextLength(text)) return "A resposta é longa demais. Envie um texto mais curto.";
     const state = onboardingStates.get(normalizeChatId(chatId));
 
     if (!state) {

@@ -1,5 +1,8 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
 import { RodsAgent } from "../src/agent/rodsAgent";
 import { TelegramService } from "../src/services/telegram.service";
+import { hasValidTextLength, MAX_WEBHOOK_BYTES } from "../src/security/limits";
 
 type VercelRequest = {
   method?: string;
@@ -13,42 +16,15 @@ type VercelResponse = {
   setHeader: (name: string, value: string) => void;
 };
 
-type TelegramUpdate = {
-  message?: {
-    chat?: {
-      id?: string | number;
-    };
-    from?: {
-      id?: string | number;
-      username?: string;
-      first_name?: string;
-    };
-    text?: unknown;
-  };
-};
-
-type ParsedTelegramUpdate = {
-  chatId: string | number | undefined;
-  userId: string | undefined;
-  text: string;
-  isTextMessage: boolean;
-};
+const telegramUpdate = z.object({
+  message: z.object({
+    chat: z.object({ id: z.number().int().refine((id) => id !== 0) }),
+    from: z.object({ id: z.number().int().positive() }).optional(),
+    text: z.string().optional(),
+  }).optional(),
+});
 
 const rodsAgent = new RodsAgent();
-
-function parseTelegramUpdate(body: unknown): ParsedTelegramUpdate {
-  const update = body as TelegramUpdate;
-
-  const chatId = update.message?.chat?.id;
-  const rawUserId = update.message?.from?.id;
-  const userId = rawUserId ? String(rawUserId) : undefined;
-  const rawText = update.message?.text;
-  const isTextMessage = typeof rawText === "string";
-
-  const text = isTextMessage ? rawText : "";
-
-  return { chatId, userId, text, isTextMessage };
-}
 
 function getAllowedTelegramUserIds(): Set<string> {
   const rawAllowedIds = process.env.TELEGRAM_ALLOWED_USER_IDS ?? "";
@@ -95,11 +71,9 @@ function getHeader(
   headers: VercelRequest["headers"],
   name: string,
 ): string | undefined {
-  const lowerCaseName = name.toLowerCase();
-  const value = headers?.[name] ?? headers?.[lowerCaseName];
-  const firstValue = Array.isArray(value) ? value[0] : value;
-
-  return typeof firstValue === "string" ? firstValue : undefined;
+  const matches = Object.entries(headers ?? {}).filter(([key]) => key.toLowerCase() === name.toLowerCase());
+  const value = matches.length === 1 ? matches[0]?.[1] : undefined;
+  return typeof value === "string" ? value : undefined;
 }
 
 function isAuthorizedWebhook(req: VercelRequest): boolean {
@@ -114,7 +88,13 @@ function isAuthorizedWebhook(req: VercelRequest): boolean {
     hasConfiguredSecret: Boolean(configuredSecret),
   });
 
-  return Boolean(configuredSecret) && receivedSecret === configuredSecret;
+  const validSecret = /^[A-Za-z0-9_-]{1,256}$/;
+  if (!configuredSecret || !receivedSecret ||
+      !validSecret.test(configuredSecret) || !validSecret.test(receivedSecret)) {
+    return false;
+  }
+  const digest = (value: string) => createHash("sha256").update(value).digest();
+  return timingSafeEqual(digest(receivedSecret), digest(configuredSecret));
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -129,13 +109,41 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(401).json({ ok: false, error: "Unauthorized webhook" });
   }
 
-  const { chatId, userId, text, isTextMessage } = parseTelegramUpdate(req.body);
+  const contentType = getHeader(req.headers, "content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== "application/json") {
+    return res.status(415).json({ ok: false, error: "Expected application/json" });
+  }
 
-  if (!chatId) {
+  const length = getHeader(req.headers, "content-length");
+  if (length && /^\d+$/.test(length) && Number(length) > MAX_WEBHOOK_BYTES) {
+    return res.status(413).json({ ok: false, error: "Payload too large" });
+  }
+
+  let body: unknown = req.body;
+  try {
+    const serialized = typeof body === "string" ? body : JSON.stringify(body);
+    if (serialized === undefined) {
+      return res.status(400).json({ ok: false, error: "Invalid Telegram update" });
+    }
+    if (Buffer.byteLength(serialized) > MAX_WEBHOOK_BYTES) {
+      return res.status(413).json({ ok: false, error: "Payload too large" });
+    }
+    if (typeof body === "string") body = JSON.parse(body);
+  } catch {
+    return res.status(400).json({ ok: false, error: "Invalid Telegram update" });
+  }
+  const parsed = telegramUpdate.safeParse(body);
+  if (!parsed.success) {
+    return res.status(400).json({ ok: false, error: "Invalid Telegram update" });
+  }
+  const message = parsed.data.message;
+  if (!message) {
     return res.status(200).json({ ok: true, ignored: true });
   }
 
-  if (!isTextMessage) {
+  const { chat: { id: chatId }, from, text } = message;
+  const userId = from ? String(from.id) : undefined;
+  if (!text?.trim()) {
     logDevelopment("Ignoring non-text Telegram update");
 
     return res.status(200).json({
@@ -144,6 +152,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ignored: true,
       reason: "Non-text Telegram update",
     });
+  }
+
+  if (!hasValidTextLength(text)) {
+    return res.status(413).json({ ok: false, error: "Text too large" });
   }
 
   if (!isAuthorizedTelegramUser(userId)) {
