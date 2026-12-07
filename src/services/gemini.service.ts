@@ -3,20 +3,6 @@ type GeminiServiceDiagnostics = {
   hasApiKey: boolean;
 };
 
-function serializeError(error: unknown): { name: string; message: string } {
-  if (error instanceof Error) {
-    return {
-      name: error.name,
-      message: error.message,
-    };
-  }
-
-  return {
-    name: "UnknownError",
-    message: String(error),
-  };
-}
-
 export class GeminiService {
   constructor(
     private readonly apiKey = process.env.GEMINI_API_KEY,
@@ -37,13 +23,13 @@ export class GeminiService {
   async generateText(prompt: string): Promise<string> {
     console.info("[RODS][Gemini]", {
       stage: "gemini-service",
-      ...this.getDiagnostics(),
+      hasApiKey: this.isConfigured(),
     });
 
     if (!this.apiKey) {
       console.error("[RODS][Gemini]", {
         stage: "gemini-service",
-        ...this.getDiagnostics(),
+        hasApiKey: this.isConfigured(),
         error: {
           name: "ConfigurationError",
           message: "GEMINI_API_KEY is not configured",
@@ -80,8 +66,8 @@ export class GeminiService {
     } catch (error) {
       console.error("[RODS][Gemini]", {
         stage: "gemini-service",
-        ...this.getDiagnostics(),
-        error: serializeError(error),
+        hasApiKey: this.isConfigured(),
+        category: "network",
       });
 
       throw error;
@@ -90,7 +76,7 @@ export class GeminiService {
     if (!response.ok) {
       console.error("[RODS][Gemini]", {
         stage: "gemini-service",
-        ...this.getDiagnostics(),
+        hasApiKey: this.isConfigured(),
         status: response.status,
         error: {
           name: "GeminiHttpError",

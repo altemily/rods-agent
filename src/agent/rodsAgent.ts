@@ -350,7 +350,7 @@ export class RodsAgent {
 
     const error = supabaseResult.error ?? "Unknown Supabase error";
 
-    console.error("[RODS][Supabase] Failed to persist movement", { error });
+    console.error("[RODS][Supabase] Failed to persist movement");
 
     return {
       success: false,
@@ -370,7 +370,6 @@ export class RodsAgent {
 
     console.warn(
       "[RODS][Roast] Completed onboarding profile not found. Using fallback roast profile.",
-      { userStateId: String(userStateId) },
     );
 
     return this.buildFallbackRoastProfile(userStateId);

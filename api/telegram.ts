@@ -36,13 +36,6 @@ type ParsedTelegramUpdate = {
 
 const rodsAgent = new RodsAgent();
 
-const SENSITIVE_ENV_KEYS = [
-  "TELEGRAM_BOT_TOKEN",
-  "TELEGRAM_WEBHOOK_SECRET",
-  "SUPABASE_SERVICE_ROLE_KEY",
-  "GEMINI_API_KEY",
-];
-
 function parseTelegramUpdate(body: unknown): ParsedTelegramUpdate {
   const update = body as TelegramUpdate;
 
@@ -124,22 +117,8 @@ function isAuthorizedWebhook(req: VercelRequest): boolean {
   return Boolean(configuredSecret) && receivedSecret === configuredSecret;
 }
 
-function sanitizeError(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-
-  return SENSITIVE_ENV_KEYS.reduce((safeMessage, key) => {
-    const value = process.env[key];
-
-    if (!value) {
-      return safeMessage;
-    }
-
-    return safeMessage.split(value).join("[redacted]");
-  }, message);
-}
-
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  logDevelopment("Received request", { method: req.method });
+  logDevelopment("Received request");
 
   if (req.method !== "POST") {
     res.setHeader("Allow", "POST");
@@ -152,22 +131,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const { chatId, userId, text, isTextMessage } = parseTelegramUpdate(req.body);
 
-  logDevelopment("Parsed update", {
-    fromId: userId,
-    chatId,
-    text,
-    isTextMessage,
-  });
-
   if (!chatId) {
     return res.status(200).json({ ok: true, ignored: true });
   }
 
   if (!isTextMessage) {
-    logDevelopment("Ignoring non-text Telegram update", {
-      fromId: userId,
-      chatId,
-    });
+    logDevelopment("Ignoring non-text Telegram update");
 
     return res.status(200).json({
       ok: true,
@@ -178,10 +147,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (!isAuthorizedTelegramUser(userId)) {
-    console.warn("Tentativa de acesso não autorizado ao bot.", {
-      chatId,
-      userId,
-    });
+    console.warn("Tentativa de acesso não autorizado ao bot.");
 
     return res.status(200).json({
       ok: true,
@@ -195,26 +161,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const agentResult = await rodsAgent.respondWithResult(chatId, text, userId);
 
     logDevelopment("Agent result", {
-      userId,
-      text,
       route: agentResult.route,
       onboardingCompleted: agentResult.onboardingCompleted,
       intent: agentResult.intent,
       supabaseAttempted: agentResult.supabaseAttempted,
       supabaseSaved: agentResult.supabaseSaved,
-      error: agentResult.error ? sanitizeError(agentResult.error) : undefined,
     });
 
     await telegramService.sendMessage(chatId, agentResult.message);
 
     if (agentResult.supabaseAttempted && !agentResult.supabaseSaved) {
       logDevelopment("Supabase persistence failed", {
-        userId,
         route: agentResult.route,
         intent: agentResult.intent,
         supabaseAttempted: agentResult.supabaseAttempted,
         supabaseSaved: agentResult.supabaseSaved,
-        error: agentResult.error ? sanitizeError(agentResult.error) : undefined,
       });
 
       return res.status(200).json({
@@ -223,10 +184,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         error: "Failed to process Telegram update",
       });
     }
-  } catch (error) {
-    logDevelopment("Failed to process Telegram update", {
-      error: sanitizeError(error),
-    });
+  } catch {
+    console.error("[RODS][Telegram] Failed to process Telegram update");
 
     return res.status(200).json({
       ok: false,

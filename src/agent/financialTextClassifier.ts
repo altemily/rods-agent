@@ -19,8 +19,6 @@ type ClassificationResult =
     };
 
 const LOW_CONFIDENCE_THRESHOLD = 0.7;
-const RAW_RESPONSE_PREVIEW_LENGTH = 120;
-
 type ClassifierLogStage =
   | "gemini-empty-response"
   | "json-extraction"
@@ -28,53 +26,8 @@ type ClassifierLogStage =
   | "zod-validation"
   | "classifier";
 
-function serializeError(error: unknown): { name: string; message: string } {
-  if (error instanceof Error) {
-    return {
-      name: error.name,
-      message: error.message,
-    };
-  }
-
-  return {
-    name: "UnknownError",
-    message: String(error),
-  };
-}
-
-function looksSensitive(text: string): boolean {
-  const normalized = text.toLowerCase();
-
-  return (
-    /\b(api[_-]?key|token|secret|password|authorization|bearer|x-goog|telegram|gemini)\b/i.test(normalized) ||
-    /\b[A-Za-z0-9_-]{32,}\b/.test(text) ||
-    /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/.test(text)
-  );
-}
-
-function buildSafeRawResponsePreview(rawText: string): string | undefined {
-  if (!rawText || looksSensitive(rawText)) {
-    return undefined;
-  }
-
-  return rawText.replace(/\s+/g, " ").trim().slice(0, RAW_RESPONSE_PREVIEW_LENGTH);
-}
-
-function logClassifierFailure(input: {
-  stage: ClassifierLogStage;
-  error: unknown;
-  model: string;
-  hasApiKey: boolean;
-  rawResponse?: string;
-}): void {
-  console.error("[RODS][Classifier]", {
-    stage: input.stage,
-    model: input.model,
-    hasApiKey: input.hasApiKey,
-    error: serializeError(input.error),
-    rawResponseLength: input.rawResponse?.length,
-    rawResponsePreview: input.rawResponse ? buildSafeRawResponsePreview(input.rawResponse) : undefined,
-  });
+function logClassifierFailure(stage: ClassifierLogStage): void {
+  console.error("[RODS][Classifier] Classification failed", { stage });
 }
 
 function buildPrompt(message: string): string {
@@ -129,14 +82,9 @@ function extractJson(rawText: string): string | null {
   return trimmed.slice(firstBrace, lastBrace + 1);
 }
 
-function parseClassification(rawText: string, diagnostics: { model: string; hasApiKey: boolean }): FinancialTextClassification | null {
+function parseClassification(rawText: string): FinancialTextClassification | null {
   if (!rawText.trim()) {
-    logClassifierFailure({
-      stage: "gemini-empty-response",
-      error: new Error("Gemini returned an empty response"),
-      ...diagnostics,
-      rawResponse: rawText,
-    });
+    logClassifierFailure("gemini-empty-response");
 
     return null;
   }
@@ -144,12 +92,7 @@ function parseClassification(rawText: string, diagnostics: { model: string; hasA
   const jsonText = extractJson(rawText);
 
   if (!jsonText) {
-    logClassifierFailure({
-      stage: "json-extraction",
-      error: new Error("Could not extract JSON from Gemini response"),
-      ...diagnostics,
-      rawResponse: rawText,
-    });
+    logClassifierFailure("json-extraction");
 
     return null;
   }
@@ -158,26 +101,16 @@ function parseClassification(rawText: string, diagnostics: { model: string; hasA
 
   try {
     parsed = JSON.parse(jsonText) as unknown;
-  } catch (error) {
-    logClassifierFailure({
-      stage: "json-parse",
-      error,
-      ...diagnostics,
-      rawResponse: rawText,
-    });
+  } catch {
+    logClassifierFailure("json-parse");
 
     return null;
   }
 
   try {
     return financialTextClassificationSchema.parse(parsed);
-  } catch (error) {
-    logClassifierFailure({
-      stage: "zod-validation",
-      error,
-      ...diagnostics,
-      rawResponse: rawText,
-    });
+  } catch {
+    logClassifierFailure("zod-validation");
 
     return null;
   }
@@ -314,11 +247,9 @@ export class FinancialTextClassifier {
       return { status: "not_configured" };
     }
 
-    const diagnostics = this.geminiService.getDiagnostics();
-
     try {
       const rawResponse = await this.geminiService.generateText(buildPrompt(message));
-      const classification = parseClassification(rawResponse, diagnostics);
+      const classification = parseClassification(rawResponse);
 
       if (!classification) {
         if (fallbackClassification) {
@@ -354,12 +285,8 @@ export class FinancialTextClassifier {
       }
 
       return { status: "valid", classification };
-    } catch (error) {
-      logClassifierFailure({
-        stage: "classifier",
-        error,
-        ...diagnostics,
-      });
+    } catch {
+      logClassifierFailure("classifier");
 
       if (fallbackClassification) {
         return { status: "valid", classification: fallbackClassification };

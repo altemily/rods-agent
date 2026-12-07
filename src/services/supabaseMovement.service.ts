@@ -582,10 +582,7 @@ export class SupabaseMovementService {
       .eq("id", movementId);
 
     if (error) {
-      console.error("[RODS][Supabase] Failed to rollback movement", {
-        movementId,
-        error: formatSupabaseError(error),
-      });
+      console.error("[RODS][Supabase] Failed to rollback movement");
     }
   }
 
@@ -605,10 +602,7 @@ export class SupabaseMovementService {
       .eq("movement_id", input.movementId);
 
     if (boxMovementError) {
-      console.error("[RODS][Supabase] Failed to rollback box movement", {
-        movementId: input.movementId,
-        error: formatSupabaseError(boxMovementError),
-      });
+      console.error("[RODS][Supabase] Failed to rollback box movement");
     }
 
     await this.rollbackMovement(input.movementId);
@@ -621,10 +615,7 @@ export class SupabaseMovementService {
     const previousAmountCents = box.current_amount_cents;
 
     if (typeof previousAmountCents !== "number") {
-      console.error("[RODS][Supabase] Failed to rollback box balance", {
-        boxId: box.id,
-        error: "Previous box balance is not available",
-      });
+      console.error("[RODS][Supabase] Rollback skipped: previous box balance unavailable");
 
       return;
     }
@@ -636,10 +627,7 @@ export class SupabaseMovementService {
       .eq("current_amount_cents", previousAmountCents + amountCents);
 
     if (error) {
-      console.error("[RODS][Supabase] Failed to rollback box balance", {
-        boxId: box.id,
-        error: formatSupabaseError(error),
-      });
+      console.error("[RODS][Supabase] Failed to rollback box balance");
     }
   }
 }
