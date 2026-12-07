@@ -4,3 +4,16 @@ node_modules
 dist
 .DS_Store
 .env*
+!.env.example
+*.log
+.cache/
+.npm/
+coverage/
+*.tsbuildinfo
+gitleaks-report*.json
+gitleaks-report*.sarif
+gitleaks-report*.csv
+/.codex/local/
+/.agents/local/
+/.claude/settings.local.json
+/.cursor/local/
