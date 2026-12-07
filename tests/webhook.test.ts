@@ -9,14 +9,14 @@ for (const key of Object.keys(process.env)) {
 process.env.NODE_ENV = "development";
 const secret = "synthetic-webhook-secret";
 const userId = 987654321012;
-const chatId = -987654321099;
+const chatId = userId;
 const messageText = "movimento fictício de R$ 17,25";
 const modules = Promise.all([
   require("../api/telegram") as typeof import("../api/telegram"),
   import("../src/agent/rodsAgent.js"),
   import("../src/services/telegram.service.js"),
 ]);
-const body = { message: { from: { id: userId }, chat: { id: chatId }, text: messageText } };
+const body = { update_id: 123, message: { from: { id: userId }, chat: { id: chatId, type: "private" }, text: messageText } };
 
 const scenarios = [
   { name: "método inválido", method: "GET", code: 405 },
@@ -28,14 +28,22 @@ const scenarios = [
   { name: "falha de processamento e privacidade", code: 200, calls: 1, fail: true },
   { name: "payload nulo", code: 400, payload: null },
   { name: "JSON malformado", code: 400, payload: "{" },
-  { name: "ID inválido", code: 400, payload: { message: { ...body.message, from: { id: "123" } } } },
-  { name: "texto acima do limite", code: 413, payload: { message: { ...body.message, text: "a".repeat(4097) } } },
+  { name: "ID inválido", code: 400, payload: { ...body, message: { ...body.message, from: { id: "123" } } } },
+  { name: "texto acima do limite", code: 413, payload: { ...body, message: { ...body.message, text: "a".repeat(4097) } } },
   { name: "payload acima do limite", code: 413, payload: { padding: "a".repeat(256 * 1024) } },
   { name: "tipo de mídia inválido", code: 415, contentType: "text/plain" },
   { name: "update sem mensagem", code: 200, payload: { update_id: 1 } },
-  { name: "texto não concede autorização", code: 200, payload: { message: { ...body.message, from: { id: 1 }, text: String(userId) } } },
+  { name: "texto não concede autorização", code: 200, payload: { ...body, message: { ...body.message, from: { id: 1 }, text: String(userId) } } },
   { name: "segredo não configurado", code: 401, unconfigured: true },
   { name: "segredos duplicados", code: 401, duplicate: true },
+  { name: "update sem identificador", code: 400, payload: { message: body.message } },
+  { name: "update com identificador inválido", code: 400, payload: { ...body, update_id: -1 } },
+  ...["group", "supergroup", "channel", "unknown"].map(type => ({
+    name: `chat ${type} não executa o agente nem envia resposta`,
+    code: 200,
+    payload: { ...body, message: { ...body.message, chat: { id: -42, type } } },
+  })),
+  { name: "falha de entrega após registro confirmado", code: 200, calls: 2, deliveryFails: true },
 ];
 
 for (const scenario of scenarios) {
@@ -57,11 +65,16 @@ for (const scenario of scenarios) {
       calls++;
       assert.deepEqual(args, [chatId, messageText, String(userId)]);
       if (scenario.fail) throw new Error(`${secret} ${messageText} ${userId} ${chatId}`);
-      return { message: "synthetic reply", supabaseAttempted: false, supabaseSaved: false };
+      return {
+        message: "synthetic reply",
+        supabaseAttempted: Boolean("deliveryFails" in scenario),
+        supabaseSaved: Boolean("deliveryFails" in scenario),
+      };
     });
     t.mock.method(TelegramService.prototype, "sendMessage", async (...args: unknown[]) => {
       calls++;
       assert.deepEqual(args, [chatId, "synthetic reply"]);
+      if ("deliveryFails" in scenario) throw new Error(secret);
     });
     const res = {
       status(value: number) { code = value; return this; },
@@ -80,6 +93,8 @@ for (const scenario of scenarios) {
     assert.equal(calls, scenario.calls ?? 0);
     assert.equal(network.mock.callCount(), 0);
     if (scenario.fail) assert.match(JSON.stringify(result), /Failed to process/);
+    else if ("deliveryFails" in scenario) assert.match(JSON.stringify(result), /Failed to send Telegram reply/);
+    else if (scenario.calls === 2) assert.deepEqual(result, { ok: true, handled: true });
     for (const sensitive of [secret, messageText, String(userId), String(chatId)]) {
       assert.ok(!JSON.stringify(logs).includes(sensitive));
     }

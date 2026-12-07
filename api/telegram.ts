@@ -17,8 +17,9 @@ type VercelResponse = {
 };
 
 const telegramUpdate = z.object({
+  update_id: z.number().int().positive(),
   message: z.object({
-    chat: z.object({ id: z.number().int().refine((id) => id !== 0) }),
+    chat: z.object({ id: z.number().int().refine((id) => id !== 0), type: z.string() }),
     from: z.object({ id: z.number().int().positive() }).optional(),
     text: z.string().optional(),
   }).optional(),
@@ -140,6 +141,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!message) {
     return res.status(200).json({ ok: true, ignored: true });
   }
+  if (message.chat.type !== "private") {
+    return res.status(200).json({ ok: true, ignored: true });
+  }
 
   const { chat: { id: chatId }, from, text } = message;
   const userId = from ? String(from.id) : undefined;
@@ -180,7 +184,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       supabaseSaved: agentResult.supabaseSaved,
     });
 
-    await telegramService.sendMessage(chatId, agentResult.message);
+    try {
+      await telegramService.sendMessage(chatId, agentResult.message);
+    } catch {
+      console.error("[RODS][Telegram] Failed to send reply", {
+        supabaseSaved: agentResult.supabaseSaved,
+      });
+      return res.status(200).json({ ok: false, handled: true, error: "Failed to send Telegram reply" });
+    }
 
     if (agentResult.supabaseAttempted && !agentResult.supabaseSaved) {
       logDevelopment("Supabase persistence failed", {
