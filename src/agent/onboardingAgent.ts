@@ -98,21 +98,22 @@ const QUESTIONS: OnboardingQuestion[] = [
 
 const onboardingStates = new Map<string, Onboarding>();
 
+// Cenário sintético para desenvolvimento.
 const DEV_SEED_ANSWERS: Onboarding["answers"] = {
-  monthlyIncome: "5000",
+  monthlyIncome: "3200",
   incomeFrequency: "mensal",
   fixedExpenses: "aluguel, internet, energia, mercado",
   debts: "não tenho",
-  mainGoal: "reserva de emergência, setup novo, viagem e CNH",
+  mainGoal: "reserva de emergência e curso de cerâmica",
   goalAmount:
-    "reserva: R$ 10.000; setup: R$ 8.000; viagem: R$ 5.000; CNH: R$ 3.000",
+    "reserva: R$ 4.800; curso de cerâmica: R$ 360",
   goalDeadline:
-    "reserva: 12 meses; setup: dezembro de 2026; viagem: 2027; CNH: até o final de 2026",
+    "reserva: 12 meses; curso de cerâmica: 3 meses",
   weeklyRoutine: "trabalho, estudo e rotina corrida",
   spendingTriggers: "delivery e compras por cansaço",
   riskCategories: "comida fora, tecnologia e compras por impulso",
   boxesAndInvestments:
-    "emergência: R$ 500; setup: R$ 200; viagem: R$ 0; investimentos: ainda não tenho",
+    "emergência: R$ 240; curso de cerâmica: R$ 60; investimentos: ainda não tenho",
   roastLevel: "controlado",
   sensitiveLimits: "não usar saúde, família ou aparência",
 };

@@ -322,16 +322,16 @@ SUPABASE_TELEGRAM_USER_KEY_MAP=
 - `SUPABASE_SERVICE_ROLE_KEY`: service role key usada apenas no backend/agent para escrita. Não exponha essa chave em frontend.
 - `SUPABASE_TELEGRAM_USER_KEY_MAP`: fallback opcional para mapear Telegram user id para `app_users.user_key` quando a tabela ainda não tiver `telegram_user_id`.
 
-Formato aceito para `SUPABASE_TELEGRAM_USER_KEY_MAP`:
+Formatos aceitos para `SUPABASE_TELEGRAM_USER_KEY_MAP`, com IDs e chaves sintéticos:
 
 ```env
-SUPABASE_TELEGRAM_USER_KEY_MAP={"123456789":"ariane","987654321":"alex"}
+SUPABASE_TELEGRAM_USER_KEY_MAP={"0":"usuario_demo_a","1":"usuario_demo_b"}
 ```
 
 ou:
 
 ```env
-SUPABASE_TELEGRAM_USER_KEY_MAP=123456789:ariane,987654321:alex
+SUPABASE_TELEGRAM_USER_KEY_MAP=0:usuario_demo_a,1:usuario_demo_b
 ```
 
 O resolvedor tenta primeiro `app_users.telegram_user_id`. Se não encontrar, tenta o mapa acima por `app_users.user_key`. Se nenhum mapeamento existir, a movimentação falha com erro claro no log.
