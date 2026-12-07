@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { requestTimeout } from "../security/limits";
 
 type MovementIntent =
   | "REGISTER_EXPENSE"
@@ -184,6 +185,16 @@ export class SupabaseMovementService {
     this.client =
       supabaseUrl && serviceRoleKey
         ? createClient(supabaseUrl, serviceRoleKey, {
+            global: {
+              fetch: (input, init) => {
+                const timeout = requestTimeout(process.env.SUPABASE_TIMEOUT_MS, 5_000);
+                const signal = init?.signal ?? (input instanceof Request ? input.signal : null);
+                return fetch(input, {
+                  ...init,
+                  signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+                });
+              },
+            },
             auth: {
               autoRefreshToken: false,
               persistSession: false,

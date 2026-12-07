@@ -1,7 +1,4 @@
-type TelegramSendMessageResponse = {
-  ok: boolean;
-  description?: string;
-};
+import { requestTimeout } from "../security/limits";
 
 export class TelegramService {
   constructor(private readonly botToken = process.env.TELEGRAM_BOT_TOKEN) {}
@@ -13,6 +10,7 @@ export class TelegramService {
 
     const response = await fetch(`https://api.telegram.org/bot${this.botToken}/sendMessage`, {
       method: "POST",
+      signal: requestTimeout(process.env.TELEGRAM_TIMEOUT_MS, 5_000),
       headers: {
         "Content-Type": "application/json",
       },
@@ -22,9 +20,7 @@ export class TelegramService {
       }),
     });
 
-    if (!response.ok) {
-      const payload = (await response.json().catch(() => null)) as TelegramSendMessageResponse | null;
-      throw new Error(payload?.description ?? "Failed to send Telegram message");
-    }
+    void response.body?.cancel().catch(() => {});
+    if (!response.ok) throw new Error("Failed to send Telegram message");
   }
 }

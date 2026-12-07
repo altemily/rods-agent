@@ -1,4 +1,5 @@
 import { GeminiService } from "../services/gemini.service";
+import { MAX_GEMINI_RESPONSE_BYTES } from "../security/limits";
 import { buildContextualRoastPrompt } from "./prompts";
 import {
   contextualRoastSchema,
@@ -141,7 +142,9 @@ export class ContextualRoastGenerator {
           buildContextualRoastPrompt(input),
         );
 
-        const roast = parseRoast(rawResponse);
+        const roast = Buffer.byteLength(rawResponse) <= MAX_GEMINI_RESPONSE_BYTES
+          ? parseRoast(rawResponse)
+          : null;
 
         if (roast) {
           return roast;

@@ -1,3 +1,28 @@
+import { MAX_GEMINI_RESPONSE_BYTES, requestTimeout } from "../security/limits";
+
+async function readResponse(response: Response): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Gemini response has no body");
+
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_GEMINI_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => {});
+        throw new Error("Gemini response too large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
+}
+
 export class GeminiService {
   constructor(
     private readonly apiKey = process.env.GEMINI_API_KEY,
@@ -31,11 +56,13 @@ export class GeminiService {
 
     try {
       response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent?key=${this.apiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`,
         {
           method: "POST",
+          signal: requestTimeout(process.env.GEMINI_TIMEOUT_MS, 10_000),
           headers: {
             "Content-Type": "application/json",
+            "x-goog-api-key": this.apiKey,
           },
           body: JSON.stringify({
             contents: [
@@ -46,22 +73,24 @@ export class GeminiService {
             ],
             generationConfig: {
               temperature: 0.1,
+              maxOutputTokens: 4096,
               responseMimeType: "application/json",
             },
           }),
         },
       );
-    } catch (error) {
+    } catch {
       console.error("[RODS][Gemini]", {
         stage: "gemini-service",
         hasApiKey: this.isConfigured(),
         category: "network",
       });
 
-      throw error;
+      throw new Error("Gemini network request failed");
     }
 
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       console.error("[RODS][Gemini]", {
         stage: "gemini-service",
         hasApiKey: this.isConfigured(),
@@ -75,7 +104,7 @@ export class GeminiService {
       throw new Error("Gemini request failed");
     }
 
-    const payload = (await response.json()) as {
+    const payload = (await readResponse(response)) as {
       candidates?: Array<{
         content?: {
           parts?: Array<{
@@ -85,6 +114,7 @@ export class GeminiService {
       }>;
     };
 
-    return payload.candidates?.[0]?.content?.parts?.[0]?.text ?? "";
+    const text = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+    return typeof text === "string" ? text : "";
   }
 }
