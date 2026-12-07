@@ -36,11 +36,7 @@ Esta é uma versão inicial funcional do agente.
 - Onboarding conversacional.
 - Classificação de mensagens financeiras com Gemini.
 - Validação estrutural dos dados classificados.
-- Registro de movimentações financeiras no Supabase.
-- Ferramentas separadas para registro de:
-  - despesas;
-  - receitas;
-  - contribuições para caixinhas.
+- Registro de despesas, receitas e aportes em caixinhas no Supabase.
 - Geração de respostas contextualizadas com tom crítico e humor controlado.
 - Comandos auxiliares para desenvolvimento e testes.
 
@@ -86,17 +82,10 @@ RODS-AGENT
 │   │   ├── rodsAgent.ts
 │   │   └── schemas.ts
 │   │
-│   ├── services
-│   │   ├── gemini.service.ts
-│   │   ├── supabaseMovement.service.ts
-│   │   └── telegram.service.ts
-│   │
-│   ├── tools
-│   │   ├── registerBoxContribution.tool.ts
-│   │   ├── registerExpense.tool.ts
-│   │   └── registerIncome.tool.ts
-│   │
-│   └── types
+│   └── services
+│       ├── gemini.service.ts
+│       ├── supabaseMovement.service.ts
+│       └── telegram.service.ts
 │
 ├── .env.example
 ├── .gitignore
@@ -123,11 +112,9 @@ RodsAgent
   │      ↓
   │   GeminiService
   ├── ContextualRoastGenerator
-  └── Tools
-         ↓
-      SupabaseMovementService
-         ↓
-      Supabase
+  └── SupabaseMovementService
+          ↓
+       Supabase
 ```
 
 ---
@@ -212,24 +199,6 @@ Serviço responsável pelo envio de mensagens de resposta ao usuário via Telegr
 
 ---
 
-### `src/tools/registerExpense.tool.ts`
-
-Ferramenta responsável por registrar despesas.
-
----
-
-### `src/tools/registerIncome.tool.ts`
-
-Ferramenta responsável por registrar receitas.
-
----
-
-### `src/tools/registerBoxContribution.tool.ts`
-
-Ferramenta responsável por registrar contribuições para caixinhas ou objetivos financeiros.
-
----
-
 ## Fluxo principal da aplicação
 
 ```txt
@@ -249,10 +218,7 @@ Ferramenta responsável por registrar contribuições para caixinhas ou objetivo
 
 8. A resposta do modelo é validada com schemas.
 
-9. Com base na intenção identificada, o agente chama a ferramenta adequada:
-   - registrar despesa;
-   - registrar receita;
-   - registrar contribuição para caixinha.
+9. O agente encaminha a movimentação validada ao SupabaseMovementService.
 
 10. A movimentação é registrada no Supabase.
 

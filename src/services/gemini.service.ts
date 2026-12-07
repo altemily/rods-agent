@@ -1,20 +1,8 @@
-type GeminiServiceDiagnostics = {
-  model: string;
-  hasApiKey: boolean;
-};
-
 export class GeminiService {
   constructor(
     private readonly apiKey = process.env.GEMINI_API_KEY,
     private readonly model = process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
   ) {}
-
-  getDiagnostics(): GeminiServiceDiagnostics {
-    return {
-      model: this.model,
-      hasApiKey: Boolean(this.apiKey),
-    };
-  }
 
   isConfigured(): boolean {
     return Boolean(this.apiKey);
