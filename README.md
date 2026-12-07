@@ -314,7 +314,7 @@ SUPABASE_TELEGRAM_USER_KEY_MAP=
 
 - `TELEGRAM_BOT_TOKEN`: token do bot usado para enviar respostas.
 - `TELEGRAM_ALLOWED_USER_IDS`: lista de Telegram user ids autorizados, separados por vírgula. O webhook bloqueia mensagens quando essa variável está vazia.
-- `TELEGRAM_WEBHOOK_SECRET`: reservado para configuração/validação de webhook quando aplicável.
+- `TELEGRAM_WEBHOOK_SECRET`: obrigatório e deve corresponder ao segredo configurado no webhook do Telegram.
 
 ### Variáveis do Supabase
 
@@ -503,6 +503,19 @@ Possíveis melhorias futuras:
 ---
 
 ## Segurança
+
+O webhook aceita JSON com até 256 KiB e texto de até 4.096 pontos de código Unicode.
+Se o runtime já tiver interpretado o corpo, o limite de bytes mede a sua representação
+reserializada e protege o processamento posterior. O limite de entrada da infraestrutura
+continua sob responsabilidade da plataforma. O onboarding e o classificador também
+verificam o limite de texto. As respostas do Gemini têm teto de 128 KiB de corpo lido
+e solicitam até 4.096 tokens de saída.
+
+Os timeouts por requisição são configuráveis em milissegundos, entre 1 e 60.000.
+O padrão é 5.000 para Telegram e Supabase e 10.000 para Gemini. Chamadas sequenciais
+podem somar esses tempos. Um timeout de escrita não confirma o estado final no banco.
+
+Execute `npm test` para rodar a suíte local com Node 24 e respostas simuladas.
 
 Este projeto utiliza variáveis de ambiente para armazenar chaves e tokens.
 
