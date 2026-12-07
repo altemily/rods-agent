@@ -8,9 +8,7 @@
   },
   "scripts": {
     "test": "node --import tsx --test tests/*.test.ts",
-    "vercel:dev": "vercel dev",
-    "typecheck": "tsc --noEmit",
-    "check": "npm run typecheck"
+    "check": "tsc --noEmit"
   },
   "repository": {
     "type": "git",
@@ -31,7 +29,6 @@
   "devDependencies": {
     "@types/node": "^25.6.0",
     "tsx": "^4.21.0",
-    "typescript": "^5.9.3",
-    "vercel": "^54.20.1"
+    "typescript": "^5.9.3"
   }
 }

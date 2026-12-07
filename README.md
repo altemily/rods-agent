@@ -352,23 +352,24 @@ Acesse a pasta do projeto:
 cd rods-agent
 ```
 
-Instale as dependências:
+Use Node.js 24 e instale as dependências a partir do lockfile:
 
 ```bash
-npm install
+npm ci --ignore-scripts --no-audit --no-fund
 ```
 
 ---
 
 ## Execução local
 
-Para rodar o projeto localmente com ambiente serverless da Vercel:
+Use os testes para exercitar o handler localmente com integrações simuladas:
 
 ```bash
-npm run vercel:dev
+npm test
 ```
 
-O endpoint principal do bot está em:
+O CLI da Vercel foi removido da árvore npm. O handler serverless continua
+em `api/telegram.ts`, com a rota:
 
 ```txt
 /api/telegram
@@ -382,23 +383,18 @@ Execute:
 
 ```bash
 npm run check
+npm test
 ```
 
-Esse comando deve ser utilizado antes de subir alterações para a branch principal.
-
-Scripts disponíveis neste repositório:
-
-- `npm run vercel:dev`
-- `npm run typecheck`
-- `npm run check`
-
-Não há scripts `lint`, `build` ou `test` configurados no `package.json` neste momento.
+`npm run check` verifica tipos e declarações não utilizadas sem emitir arquivos.
+`npm test` executa a suíte automatizada. O GitHub Actions roda ambos em Ubuntu
+e Windows e audita as dependências de produção. Não há uma etapa de build local.
 
 ---
 
 ## Teste manual sugerido
 
-Depois de iniciar o projeto localmente, valide o fluxo principal:
+Em uma instância de demonstração já configurada, use dados sintéticos para validar o fluxo principal:
 
 ```txt
 1. Enviar /start no Telegram.
